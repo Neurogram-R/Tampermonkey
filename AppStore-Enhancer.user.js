@@ -1,32 +1,33 @@
 // ==UserScript==
 // @name         App Store: Auto Expand IAP and Owned Badge
 // @namespace    https://apps.apple.com/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Auto expand In-App Purchases on Apple App Store pages and mark owned apps via AppRaven.
 // @author       Neurogram & Codex
 // @icon         https://apps.apple.com/assets/favicon/favicon-180.png
 // @match        https://apps.apple.com/*/app/*/id*
 // @match        https://apps.apple.com/*/app/id*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
 // @connect      appraven.net
 // @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/Neurogram-R/Tampermonkey/refs/heads/main/AppStore-Enhancer.user.js
+// @downloadURL  https://raw.githubusercontent.com/Neurogram-R/Tampermonkey/refs/heads/main/AppStore-Enhancer.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  /*
-   * Fill these two values with your AppRaven cookies.
-   * Example:
-   *   const APPRAVEN_JSESSIONID = '27.......';
-   *   const APPRAVEN_REMEMBER_ME = 'TWo.......';
-   */
-  const APPRAVEN_JSESSIONID = '';
-  const APPRAVEN_REMEMBER_ME = '';
-
   const GRAPHQL_URL = 'https://appraven.net/appraven/graphql';
   const OWNED_TEXT = 'Owned';
   const NOT_OWNED_TEXT = 'Get';
+  const STORAGE_KEYS = {
+    jsessionId: 'appraven.jsessionid',
+    rememberMe: 'appraven.rememberMe'
+  };
 
   const IAP_TEXT_PATTERNS = [
     /in[\s-]?app purchases?/i,
@@ -71,12 +72,46 @@
     return match ? match[1] : null;
   }
 
+  function getAppRavenCookies() {
+    return {
+      jsessionId: String(GM_getValue(STORAGE_KEYS.jsessionId, '') || '').trim(),
+      rememberMe: String(GM_getValue(STORAGE_KEYS.rememberMe, '') || '').trim()
+    };
+  }
+
   function hasAppRavenCookie() {
-    return Boolean(APPRAVEN_JSESSIONID && APPRAVEN_REMEMBER_ME);
+    const cookies = getAppRavenCookies();
+    return Boolean(cookies.jsessionId && cookies.rememberMe);
+  }
+
+  function registerConfigMenu() {
+    GM_registerMenuCommand('Set AppRaven cookies', () => {
+      const current = getAppRavenCookies();
+      const jsessionId = window.prompt('AppRaven JSESSIONID:', current.jsessionId);
+      if (jsessionId === null) return;
+
+      const rememberMe = window.prompt('AppRaven remember-me:', current.rememberMe);
+      if (rememberMe === null) return;
+
+      GM_setValue(STORAGE_KEYS.jsessionId, jsessionId.trim());
+      GM_setValue(STORAGE_KEYS.rememberMe, rememberMe.trim());
+      ownedCache.clear();
+      currentITunesId = null;
+      handleRouteChange(true);
+    });
+
+    GM_registerMenuCommand('Clear AppRaven cookies', () => {
+      GM_deleteValue(STORAGE_KEYS.jsessionId);
+      GM_deleteValue(STORAGE_KEYS.rememberMe);
+      ownedCache.clear();
+      currentITunesId = null;
+      restoreOwnedMarkers();
+    });
   }
 
   function appRavenRequest(operationName, query, variables) {
-    const cookieHeader = `JSESSIONID=${APPRAVEN_JSESSIONID}; remember-me=${APPRAVEN_REMEMBER_ME}`;
+    const cookies = getAppRavenCookies();
+    const cookieHeader = `JSESSIONID=${cookies.jsessionId}; remember-me=${cookies.rememberMe}`;
 
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
@@ -380,6 +415,7 @@
   }
 
   function main() {
+    registerConfigMenu();
     watchHistory();
     watchPage();
   }
